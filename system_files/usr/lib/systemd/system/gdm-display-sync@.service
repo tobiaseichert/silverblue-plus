@@ -1,0 +1,10 @@
+[Unit]
+Description=Save local GNOME display settings for GDM
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/gdm-display-sync receive
+StandardInput=socket
+StandardOutput=journal
+TimeoutStartSec=5s
+NoNewPrivileges=yes

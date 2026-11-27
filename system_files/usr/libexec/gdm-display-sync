@@ -1,0 +1,155 @@
+#!/usr/bin/python3
+"""Share the foreground seat0 GNOME session's saved monitor profile."""
+
+import os
+from pathlib import Path
+import secrets
+import socket
+import stat
+import struct
+import sys
+from xml.etree import ElementTree
+
+from gi.repository import Gio, GLib
+
+
+SOCKET_PATH = "/run/gdm-display-sync.sock"
+GDM_CONFIG = "/var/lib/gdm/seat0/config"
+MAX_PROFILE_SIZE = 1024 * 1024
+LOGIND = "org.freedesktop.login1"
+SEAT_PATH = "/org/freedesktop/login1/seat/seat0"
+PEER_CREDENTIALS = struct.Struct("iII")
+
+
+def logind_properties(path, interface):
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+    reply = bus.call_sync(
+        LOGIND, path, "org.freedesktop.DBus.Properties", "GetAll",
+        GLib.Variant("(s)", (interface,)), None, Gio.DBusCallFlags.NONE, 2000, None,
+    )
+    return reply.unpack()[0]
+
+
+def active_user():
+    """Return the UID of the active local Wayland desktop, if any."""
+    seat = logind_properties(SEAT_PATH, LOGIND + ".Seat")
+    session, path = seat["ActiveSession"]
+    if not session:
+        return None
+
+    try:
+        values = logind_properties(path, LOGIND + ".Session")
+    except GLib.Error as error:
+        if Gio.DBusError.get_remote_error(error) == "org.freedesktop.DBus.Error.UnknownObject":
+            return None  # The session closed while we queried it.
+        raise
+    if values["Class"] == "user" and values["Type"] == "wayland" and values["Active"]:
+        return values["User"][0]
+    return None
+
+
+def receive():
+    with socket.socket(fileno=0) as connection:
+        credentials = connection.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, PEER_CREDENTIALS.size
+        )
+        _, uid, _ = PEER_CREDENTIALS.unpack(credentials)
+        if uid == 0 or active_user() != uid:
+            return
+        with connection.makefile("rb") as source:
+            data = source.read(MAX_PROFILE_SIZE + 1)
+        save_profile(data, uid)
+
+
+def save_profile(data, uid):
+    if not data or len(data) > MAX_PROFILE_SIZE:
+        return
+    try:
+        profile = ElementTree.fromstring(data)
+    except ElementTree.ParseError:
+        return
+    if profile.tag != "monitors" or profile.get("version") != "2":
+        return
+
+    # GDM owns the seat directories. Open the final directory without following
+    # symlinks, then replace monitors.xml instead of opening a greeter-owned file.
+    try:
+        directory = os.open(GDM_CONFIG, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+
+    temporary = f".monitors.xml.{secrets.token_hex(8)}"
+    try:
+        fd = os.open(
+            temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=directory
+        )
+        try:
+            with os.fdopen(fd, "wb") as destination:
+                destination.write(data)
+                os.fchmod(destination.fileno(), 0o644)
+            # Recheck after reading to avoid publishing for a session that lost
+            # the foreground while the connection was open.
+            if active_user() == uid:
+                os.replace(
+                    temporary, "monitors.xml", src_dir_fd=directory, dst_dir_fd=directory
+                )
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(directory)
+
+
+def watch():
+    config = Path(GLib.get_user_config_dir()) / "monitors.xml"
+
+    def publish(*_signal_args):
+        try:
+            if active_user() != os.getuid():
+                return
+            # A replaced file may disappear briefly. Avoid blocking on special files.
+            fd = os.open(config, os.O_RDONLY | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as source:
+                if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                    return
+                data = source.read(MAX_PROFILE_SIZE + 1)
+            if not data or len(data) > MAX_PROFILE_SIZE:
+                return
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.settimeout(3)
+                connection.connect(SOCKET_PATH)
+                connection.sendall(data)
+                # Wait for the receiver to finish before publishing another change.
+                connection.shutdown(socket.SHUT_WR)
+                connection.recv(1)
+        except FileNotFoundError as error:
+            if error.filename != str(config):
+                print(f"GDM display sync: {error}", file=sys.stderr)
+        except (OSError, GLib.Error) as error:
+            print(f"GDM display sync: {error}", file=sys.stderr)
+
+    # Mutter replaces the file once a display change is confirmed.
+    monitor = Gio.File.new_for_path(str(config)).monitor_file(
+        Gio.FileMonitorFlags.WATCH_MOVES, None
+    )
+    monitor.connect("changed", publish)
+
+    # A foreground switch can make a different user's existing profile current.
+    seat = Gio.DBusProxy.new_for_bus_sync(
+        Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None, LOGIND, SEAT_PATH, LOGIND + ".Seat"
+    )
+    seat.connect("g-properties-changed", publish)
+
+    publish()
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["receive"]:
+        receive()
+    elif sys.argv[1:] == ["watch"]:
+        watch()
+    else:
+        sys.exit("Usage: gdm-display-sync {receive|watch}")

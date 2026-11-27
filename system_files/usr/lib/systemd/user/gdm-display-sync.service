@@ -1,0 +1,13 @@
+[Unit]
+Description=Share GNOME display settings with GDM
+PartOf=gnome-session.target
+After=gnome-session-initialized.target
+ConditionUser=!@system
+ConditionEnvironment=XDG_SESSION_CLASS=user
+
+[Service]
+ExecStart=/usr/libexec/gdm-display-sync watch
+Restart=on-failure
+
+[Install]
+WantedBy=gnome-session.target

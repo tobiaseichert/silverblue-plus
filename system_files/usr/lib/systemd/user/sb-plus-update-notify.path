@@ -1,0 +1,14 @@
+[Unit]
+Description=Watch for staged OS updates
+PartOf=gnome-session.target
+After=gnome-session-initialized.target
+ConditionUser=!@system
+ConditionEnvironment=XDG_SESSION_CLASS=user
+
+[Path]
+# rpm-ostree writes this when it stages an update (and removes it on reboot)
+PathChanged=/run/ostree/staged-deployment
+Unit=sb-plus-update-notify.service
+
+[Install]
+WantedBy=gnome-session.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Notify about staged OS updates
+PartOf=gnome-session.target
+After=gnome-session-initialized.target
+ConditionUser=!@system
+ConditionEnvironment=XDG_SESSION_CLASS=user
+
+[Service]
+# Keeps running while the notification is open, to handle its Restart button
+Type=exec
+ExecStart=/usr/bin/sb-plus-update-notify check
+
+[Install]
+WantedBy=gnome-session.target

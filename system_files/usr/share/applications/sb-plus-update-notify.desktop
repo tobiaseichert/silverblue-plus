@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Silverblue Plus Updates
+Comment=Notifications about staged system updates
+Icon=system-software-update
+Exec=/usr/bin/sb-plus-update-notify check
+Terminal=false
+NoDisplay=true
+X-GNOME-UsesNotifications=true

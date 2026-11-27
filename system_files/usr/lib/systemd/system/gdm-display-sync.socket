@@ -1,0 +1,10 @@
+[Unit]
+Description=Receive display settings for the GDM login screen
+
+[Socket]
+ListenStream=/run/gdm-display-sync.sock
+SocketMode=0666
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
