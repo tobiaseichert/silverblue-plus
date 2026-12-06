@@ -5,7 +5,7 @@ rebuilt daily.
 
 Stock **Fedora Silverblue 45** with **RPM Fusion** for full media codecs and
 gaming, plus a few defaults that make a fresh install ready to use. Same GNOME
-as Silverblue, no Steam Gaming Mode.
+as Silverblue plus a dock, no Steam Gaming Mode.
 
 ## What's included
 
@@ -14,6 +14,7 @@ as Silverblue, no Steam Gaming Mode.
 | Codecs | full `ffmpeg`, GStreamer libav/bad-freeworld/ugly |
 | HW video | `mesa-va-drivers-freeworld` (H.264/HEVC on AMD); skipped for a day if RPM Fusion's build doesn't match Fedora's Mesa yet |
 | Gaming | `steam`, `steam-devices`, `gamescope`, `mangohud` (+ i686) |
+| Desktop | [baseDOCK](https://github.com/tobiaseichert/basedock) (dock built on GNOME's dash), on by default |
 | Apps | 1Password desktop app + `op` CLI (works with the preinstalled Firefox RPM), GNOME Tweaks, Zed (installed on first login) |
 | Shell & CLI | `zsh`, `vim`, `btop`, `duf`, `fastfetch`, `glow`, `gum`, `lsb_release`; archives: `lzip`, 7-Zip, `unrar`; `fuse-libs` for AppImages |
 | Tools | `distrobox`, `libva-utils`, `vulkan-tools`, `ddcutil` (monitor control via DDC/CI), `nvtop` (GPU monitor), `compsize` (Btrfs on-disk size), Btrfs Assistant |
@@ -60,7 +61,7 @@ until they succeed.
 | `45-YYYYMMDD` | one specific build |
 
 The image is checked daily but only published when something actually changed
-(Silverblue base, RPM Fusion, 1Password or this repo), so not every day has a
+(Silverblue base, RPM Fusion, 1Password, baseDOCK or this repo), so not every day has a
 dated tag. To go back to the previous version: `rpm-ostree rollback`.
 
 ### Verifying the signature
@@ -129,6 +130,15 @@ On a user's first login, `zed-install.service` installs it with Zed's official
 script into `~/.local`; from then on Zed updates itself. Removing it with
 `zed --uninstall` is respected; it isn't reinstalled. Log:
 `journalctl --user -u zed-install`.
+
+### baseDOCK
+
+[baseDOCK](https://github.com/tobiaseichert/basedock) puts GNOME's dash on the
+desktop as a resizable dock. Each image carries its latest release, and it is
+in GNOME's default list of enabled extensions. If you changed that list before
+(e.g. in the Extensions app), your list stays as it is: turn baseDOCK on in the
+Extensions app. A copy you installed yourself in
+`~/.local/share/gnome-shell/extensions` takes precedence over the image's.
 
 ### GDM display settings
 

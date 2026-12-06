@@ -1,0 +1,5 @@
+# Default GNOME Shell extensions: adds baseDOCK. Sorts after Fedora's
+# org.gnome.shell.gschema.override, so this list wins. Keeps Fedora's
+# background logo.
+[org.gnome.shell]
+enabled-extensions=['background-logo@fedorahosted.org', 'basedock@basedock']

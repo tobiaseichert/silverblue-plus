@@ -57,11 +57,25 @@ jobs:
           echo "version=${FEDORA_VERSION}.${DATE}" >> "$GITHUB_OUTPUT"
           echo "dated_tag=${FEDORA_VERSION}-${DATE}" >> "$GITHUB_OUTPUT"
 
+      # Pin the build to baseDOCK's latest release, so the fingerprint
+      # below notices a new one. GitHub redirects /releases/latest to the
+      # tag's page; no API call (and no rate limit) needed.
+      - name: Resolve baseDOCK release
+        id: basedock
+        run: |
+          URL="$(curl -fsSIL -o /dev/null -w '%{url_effective}' \
+            https://github.com/tobiaseichert/basedock/releases/latest)"
+          TAG="${URL##*/tag/}"
+          [[ "${URL}" == */tag/* && -n "${TAG}" ]] || { echo "::error::Could not resolve baseDOCK's latest release"; exit 1; }
+          echo "baseDOCK release: ${TAG}"
+          echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Build image
         run: |
           sudo podman build \
             --pull=always \
             --build-arg FEDORA_VERSION="${FEDORA_VERSION}" \
+            --build-arg BASEDOCK_VERSION="${{ steps.basedock.outputs.version }}" \
             --build-arg IMAGE_REGISTRY="${{ steps.meta.outputs.registry }}" \
             --build-arg IMAGE_NAME="${{ steps.meta.outputs.name }}" \
             --label org.opencontainers.image.title="${{ steps.meta.outputs.name }}" \
@@ -84,6 +98,7 @@ jobs:
       #     system_files/, cosign.pub and this workflow)
       #   - the name and version of every package in the image
       #     (Silverblue base, RPM Fusion, 1Password)
+      #   - the baseDOCK release (not a package)
       # The fingerprint is stored as a label on each published image.
       #
       # Result:
@@ -104,6 +119,7 @@ jobs:
             for path in Containerfile build_files system_files cosign.pub .github/workflows/build.yml; do
               echo "${path} $(git rev-parse "HEAD:${path}")"
             done
+            echo "basedock ${{ steps.basedock.outputs.version }}"
             echo "${PACKAGES}"
           } | sha256sum | cut -d' ' -f1)"
           # No :latest yet (first build, or the package was deleted): publish,

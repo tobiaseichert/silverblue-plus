@@ -28,6 +28,10 @@ chmod 0755 /usr/libexec/gdm-display-sync
 systemctl enable gdm-display-sync.socket
 systemctl --global enable gdm-display-sync.service
 
+# --- baseDOCK (13-basedock.sh) on by default (zz0-silverblue-plus.gschema.override)
+glib-compile-schemas /usr/share/glib-2.0/schemas
+GSETTINGS_BACKEND=memory gsettings get org.gnome.shell enabled-extensions | grep -qF "'basedock@basedock'"
+
 # --- Flatpak: one-time switch from Fedora's remote to Flathub
 #     (GNOME Software keeps Flatpaks updated on its own)
 chmod 0755 /usr/libexec/flathub-migrate

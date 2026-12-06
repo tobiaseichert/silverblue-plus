@@ -14,6 +14,8 @@ FROM quay.io/fedora-ostree-desktops/silverblue:${FEDORA_VERSION}
 # Set by the CI workflow. Used for the signature policy and image metadata.
 ARG IMAGE_REGISTRY="ghcr.io/changeme"
 ARG IMAGE_NAME="silverblue-plus"
+# baseDOCK release tag; the CI passes the latest one it resolved
+ARG BASEDOCK_VERSION="latest"
 
 # Static config files (modules-load, systemd units, helper scripts)
 COPY system_files /
@@ -24,6 +26,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=tmpfs,dst=/tmp \
     IMAGE_REGISTRY="${IMAGE_REGISTRY}" \
     IMAGE_NAME="${IMAGE_NAME}" \
+    BASEDOCK_VERSION="${BASEDOCK_VERSION}" \
     /ctx/build_files/build.sh
 
 # Fails the build if the result is not a valid bootc image
