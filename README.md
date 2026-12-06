@@ -15,14 +15,14 @@ as Silverblue plus a dock, no Steam Gaming Mode.
 | HW video | `mesa-va-drivers-freeworld` (H.264/HEVC on AMD); skipped for a day if RPM Fusion's build doesn't match Fedora's Mesa yet |
 | Gaming | `steam`, `steam-devices`, `gamescope`, `mangohud` (+ i686) |
 | Desktop | [baseDOCK](https://github.com/tobiaseichert/basedock) (dock built on GNOME's dash), on by default |
-| Apps | 1Password desktop app + `op` CLI (works with the preinstalled Firefox RPM), GNOME Tweaks, Zed (installed on first login) |
+| Apps | 1Password desktop app + `op` CLI (works with the preinstalled Firefox RPM and Chrome), Google Chrome, GNOME Tweaks, Zed (installed on first login) |
 | Shell & CLI | `zsh`, `vim`, `btop`, `duf`, `fastfetch`, `glow`, `gum`, `lsb_release`; archives: `lzip`, 7-Zip, `unrar`; `fuse-libs` for AppImages |
 | Tools | `distrobox`, `libva-utils`, `vulkan-tools`, `ddcutil` (monitor control via DDC/CI), `nvtop` (GPU monitor), `compsize` (Btrfs on-disk size), Btrfs Assistant |
-| Flatpaks | Flathub only; on first boot: Bazaar, Resources, Pika Backup, Chromium, Warehouse |
+| Flatpaks | Flathub only; on first boot: Bazaar, Resources, Pika Backup, Warehouse |
 | Defaults | automatic OS updates with a notification (never auto-reboots), `ntsync` loaded, monthly Btrfs scrub, Fractal Adjust udev rule (WebHID), GDM uses your display settings, signature policy for this image |
 | Replaced | `ffmpeg-free` → full `ffmpeg`; `mesa-va-drivers` → `mesa-va-drivers-freeworld` (when RPM Fusion's build matches Fedora's Mesa); GNOME System Monitor → Resources (Flathub); Fedora's Flatpak remotes and apps → Flathub (on first boot) |
 
-RPM Fusion and 1Password's repo are only used while the image is built; neither
+RPM Fusion, 1Password's and Google's repos are only used while the image is built; none
 is left on the system. Their packages are updated with each new image.
 
 ## Installation
@@ -103,7 +103,7 @@ LibreOffice, …) on the system as Flatpaks from Fedora's remote.
 2. moves every Fedora-remote app to Flathub (app data is kept),
 3. removes the Fedora runtime and the `fedora` / `fedora-testing` remotes,
 4. installs Bazaar (app store, alongside GNOME Software), Resources
-   (system monitor with GPU stats), Pika Backup, Chromium and Warehouse
+   (system monitor with GPU stats), Pika Backup and Warehouse
    from Flathub,
 5. writes `/var/lib/silverblue-plus/flathub-migrate.done` and never runs again.
 
@@ -122,6 +122,17 @@ Fedora RPM. Because `/opt` lives in `/var` on atomic systems, the app is moved
 to `/usr/lib/1Password` and linked back to `/opt/1Password` at boot. The
 `onepassword` (1500), `onepassword-cli` (1600) and `onepassword-mcp` (1700)
 groups have fixed GIDs via `sysusers.d`.
+
+### Google Chrome
+
+Installed from Google's official repo, so every image carries the current
+stable release (Chrome doesn't update itself on Linux; the daily image does).
+Being native, WebHID (e.g. Fractal Adjust) and the 1Password integration work
+without Flatpak workarounds. Like 1Password, it is moved to `/usr/lib/google`
+and linked back to `/opt/google` at boot. An SELinux equivalence rule
+(`semanage fcontext -e /opt/google /usr/lib/google`) keeps Fedora's
+Chrome-specific labels, including the confined domain for the setuid sandbox
+helper. Google's repo file and the cron job that would re-add it are removed.
 
 ### Zed
 

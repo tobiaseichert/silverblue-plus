@@ -97,7 +97,7 @@ jobs:
       #   - our build files (git hashes of Containerfile, build_files/,
       #     system_files/, cosign.pub and this workflow)
       #   - the name and version of every package in the image
-      #     (Silverblue base, RPM Fusion, 1Password)
+      #     (Silverblue base, RPM Fusion, 1Password, Chrome)
       #   - the baseDOCK release (not a package)
       # The fingerprint is stored as a label on each published image.
       #
@@ -145,9 +145,9 @@ jobs:
 
       # Repack the image into layers grouped by package (like Fedora's base),
       # so updates only download what changed. --previous-build (when there
-      # is a :latest) keeps the layer layout stable between builds. 1Password,
-      # which rpm no longer owns after the move, gets its own layer via the
-      # user.component xattr (see 25-1password.sh).
+      # is a :latest) keeps the layer layout stable between builds. 1Password and
+      # Chrome, which rpm no longer owns after the move, get their own layers via the
+      # user.component xattr (see 25-1password.sh, 26-chrome.sh).
       - name: Rechunk image
         if: steps.changes.outputs.skip != 'true'
         run: |
