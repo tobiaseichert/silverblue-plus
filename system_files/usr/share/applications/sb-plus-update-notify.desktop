@@ -2,7 +2,7 @@
 Type=Application
 Name=Silverblue Plus Updates
 Comment=Notifications about staged system updates
-Icon=system-software-update
+Icon=/usr/share/pixmaps/fedora-logo-sprite.svg
 Exec=/usr/bin/sb-plus-update-notify check
 Terminal=false
 NoDisplay=true

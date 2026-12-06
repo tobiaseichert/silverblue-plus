@@ -90,7 +90,7 @@ cmd_check() {
     local action
     if ! action="$(notify-send \
             --app-name="Silverblue Plus Updates" \
-            --icon=system-software-update \
+            --icon=/usr/share/pixmaps/fedora-logo-sprite.svg \
             --hint="string:desktop-entry:${APP_ID}" \
             --action=restart=Restart \
             "System update ready" "${body}")"; then
