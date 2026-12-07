@@ -16,7 +16,7 @@ as Silverblue plus a dock, no Steam Gaming Mode.
 | Gaming | `steam`, `steam-devices`, `gamescope`, `mangohud` (+ i686) |
 | Desktop | [baseDOCK](https://github.com/tobiaseichert/basedock) (dock built on GNOME's dash), on by default |
 | Apps | 1Password desktop app + `op` CLI (works with the preinstalled Firefox RPM and Chrome), Google Chrome, GNOME Tweaks, Zed (installed on first login) |
-| Shell & CLI | `zsh`, `vim`, `btop`, `duf`, `fastfetch`, `glow`, `gum`, `lsb_release`; archives: `lzip`, 7-Zip, `unrar`; `fuse-libs` for AppImages |
+| Shell & CLI | `zsh`, `vim`, `btop`, `duf`, `fastfetch`, `glow`, `gum`, `lsb_release`; archives: `lzip`, 7-Zip, `unrar`; `fuse-libs` for AppImages; [`mise`](https://mise.jdx.dev) for per-user dev tools (`mise use -g go helm kind kubectl`) |
 | Tools | `distrobox`, `libva-utils`, `vulkan-tools`, `ddcutil` (monitor control via DDC/CI), `nvtop` (GPU monitor), `compsize` (Btrfs on-disk size), Btrfs Assistant |
 | Flatpaks | Flathub only; on first boot: Bazaar, Resources, Pika Backup, Warehouse |
 | Defaults | automatic OS updates with a notification (never auto-reboots), `ntsync` loaded, monthly Btrfs scrub, Fractal Adjust udev rule (WebHID), GDM uses your display settings, signature policy for this image |
