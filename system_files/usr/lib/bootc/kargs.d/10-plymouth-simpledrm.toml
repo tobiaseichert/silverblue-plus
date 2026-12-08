@@ -1,0 +1,3 @@
+# Let Plymouth draw on the UEFI framebuffer right away instead of waiting for
+# the GPU driver (amdgpu). Applied by bootc (bootc switch/upgrade).
+kargs = ["plymouth.use-simpledrm"]
