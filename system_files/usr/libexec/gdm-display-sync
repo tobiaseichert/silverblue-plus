@@ -137,10 +137,15 @@ def watch():
     monitor.connect("changed", publish)
 
     # A foreground switch can make a different user's existing profile current.
+    # Ignore other seat changes such as IdleHint, which flip on every idle cycle.
+    def seat_changed(_proxy, changed, invalidated):
+        if "ActiveSession" in changed.unpack() or "ActiveSession" in invalidated:
+            publish()
+
     seat = Gio.DBusProxy.new_for_bus_sync(
         Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None, LOGIND, SEAT_PATH, LOGIND + ".Seat"
     )
-    seat.connect("g-properties-changed", publish)
+    seat.connect("g-properties-changed", seat_changed)
 
     publish()
     GLib.MainLoop().run()
