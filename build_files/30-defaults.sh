@@ -16,6 +16,10 @@ systemctl enable rpm-ostreed-automatic.timer
 chmod 0755 /usr/bin/sb-plus-update-notify
 systemctl --global enable sb-plus-update-notify.service sb-plus-update-notify.path
 
+# --- Manual EDID override for monitors amdgpu misses when off at boot
+#     (only run by hand: `sudo sb-plus-edid-override apply`)
+chmod 0755 /usr/bin/sb-plus-edid-override
+
 # --- Monthly Btrfs scrub (finds silent data corruption early)
 systemctl enable btrfs-scrub-monthly.timer
 

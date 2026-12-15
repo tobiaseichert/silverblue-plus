@@ -17,7 +17,7 @@ as Silverblue plus a dock, no Steam Gaming Mode.
 | Desktop | [baseDOCK](https://github.com/tobiaseichert/basedock) (dock built on GNOME's dash), on by default |
 | Apps | 1Password desktop app + `op` CLI (works with the preinstalled Firefox RPM and Chrome), Google Chrome, GNOME Tweaks, Zed (installed on first login) |
 | Shell & CLI | `zsh`, `vim`, `btop`, `duf`, `fastfetch`, `glow`, `gum`, `lsb_release`; archives: `lzip`, 7-Zip, `unrar`; `fuse-libs` for AppImages; [`mise`](https://mise.jdx.dev) for per-user dev tools (`mise use -g go helm kind kubectl`) |
-| Tools | `distrobox`, `libva-utils`, `vulkan-tools`, `ddcutil` (monitor control via DDC/CI), `nvtop` (GPU monitor), `compsize` (Btrfs on-disk size), Btrfs Assistant |
+| Tools | `distrobox`, `libva-utils`, `vulkan-tools`, `ddcutil` (monitor control via DDC/CI), `nvtop` (GPU monitor), `compsize` (Btrfs on-disk size), Btrfs Assistant, [`sb-plus-edid-override`](#monitor-off-at-boot-amdgpu) (manual fix for a monitor that stays black) |
 | Flatpaks | Flathub only; on first boot: Bazaar, Resources, Pika Backup, Flatseal |
 | Defaults | automatic OS updates with a notification (never auto-reboots), `ntsync` loaded, monthly Btrfs scrub, Fractal Adjust udev rule (WebHID), GDM uses your display settings, signature policy for this image |
 | Replaced | `ffmpeg-free` → full `ffmpeg`; `mesa-va-drivers` → `mesa-va-drivers-freeworld` (when RPM Fusion's build matches Fedora's Mesa); GNOME System Monitor → Resources (Flathub); Fedora's Flatpak remotes and apps → Flathub (on first boot) |
@@ -157,3 +157,20 @@ After the first GNOME sign-in, GDM uses the last active session's saved
 monitor profile on the primary local seat. Changes confirmed in GNOME Settings
 apply to the next greeter GDM starts, including after a reboot. The profile
 carries fractional scaling and refresh rate for the matching displays.
+
+### Monitor off at boot (amdgpu)
+
+With amdgpu, a monitor that was off at boot sometimes stays black when turned
+on later, until suspend/resume. `sb-plus-edid-override` stores the monitor's
+EDID and forces its port on from boot. It only runs when you start it, and
+changes take effect after the next reboot:
+
+```bash
+sudo sb-plus-edid-override apply        # monitor on: finds its port (or: apply DP-2)
+sudo sb-plus-edid-override status       # ports and override state
+sudo sb-plus-edid-override remove       # undo
+```
+
+After moving the monitor to another port, GNOME shows an invisible extra
+screen on the old one until you run `apply` again and reboot. Details:
+`sb-plus-edid-override --help`.

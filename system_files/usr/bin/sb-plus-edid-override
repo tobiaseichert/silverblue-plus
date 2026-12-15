@@ -1,0 +1,633 @@
+#!/usr/bin/env bash
+# Workaround for amdgpu showing no picture on a monitor that was off at boot:
+# turning the monitor on later isn't picked up (hotplug fails, only
+# suspend/resume helps). This stores the monitor's EDID and makes the kernel
+# use it for one connector and treat that connector as connected from boot on:
+#
+#   /etc/firmware/edid/edid-override.bin   (tracked with rpm-ostree initramfs-etc)
+#   firmware_class.path=/etc/firmware
+#   drm.edid_firmware=<connector>:edid/edid-override.bin
+#   video=<connector>:e
+#
+# Nothing runs on its own: run `sudo sb-plus-edid-override apply` with the
+# monitor on. `remove` undoes it. Changes take effect after the next reboot.
+#
+# Only one override is kept: `apply` replaces drm.edid_firmware=…,
+# its matching video=<connector>:e and other tracked files in /etc/firmware/edid/
+# (e.g. an override set up by hand).
+set -euo pipefail
+
+APP=sb-plus-edid-override
+DRM=/sys/class/drm
+CMDLINE=/proc/cmdline
+FW_DIR=/etc/firmware
+EDID_DIR="${FW_DIR}/edid"
+EDID_NAME=edid-override.bin
+EDID_FILE="${EDID_DIR}/${EDID_NAME}"
+SYNC_PENDING="${EDID_DIR}/.${EDID_NAME}.sync-pending"
+FW_KARG="firmware_class.path=${FW_DIR}"
+
+usage() {
+    cat <<EOF
+Usage: sudo ${APP} COMMAND
+
+Workaround for amdgpu showing no picture on a monitor that was off at boot.
+Stores the monitor's EDID and forces its connector on from boot on.
+
+  status            Show connectors, the override for the next boot and
+                    whether it is configured in the running boot
+  apply [CONNECTOR] Set up the override for the monitor that is on now
+                    (found automatically), or for CONNECTOR (e.g. DP-2)
+  remove            Undo the override
+
+Run 'apply' with the monitor on. Changes take effect after the next reboot.
+Check kernel messages after rebooting. Successful loads may only appear
+with DRM debug logging enabled.
+  journalctl -k -b | grep -Ei 'firmware edid|edid firmware|external edid'
+
+Known side effect: after moving the monitor to another port while an override
+is active, GNOME shows an invisible extra screen on the old port (it is still
+forced on). Run 'apply' again and reboot to fix it.
+EOF
+}
+
+say()  { printf '%s\n' "$*"; }
+warn() { printf 'Warning: %s\n' "$*" >&2; }
+die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+require_root() {
+    (( EUID == 0 )) || die "needs root. Run: sudo ${APP} $*"
+}
+
+WORK=""
+cleanup() { if [[ -n "${WORK}" ]]; then rm -rf "${WORK}"; fi; }
+trap cleanup EXIT
+WORK="$(mktemp -d)"
+
+# --- Small list helpers ------------------------------------------------------
+
+# contains NEEDLE ITEM...
+contains() {
+    local needle=$1 item
+    shift
+    for item in "$@"; do
+        [[ "${item}" == "${needle}" ]] && return 0
+    done
+    return 1
+}
+
+# Only manage video= for connectors named by the original EDID arguments.
+is_override_karg() {
+    local arg=$1
+    shift
+    [[ "${arg}" == drm.edid_firmware=* ]] && return 0
+    [[ "${arg}" =~ ^video=([^:=]+):e$ ]] && contains "${BASH_REMATCH[1]}" "$@"
+}
+
+# --- rpm-ostree --------------------------------------------------------------
+
+STATUS_JSON=""
+PENDING=()   # kernel arguments of deployment 0 (the next boot)
+TRACKED=()   # initramfs-etc files of deployment 0
+BOOTED=()    # kernel arguments of the running boot
+
+busy_transaction() {
+    jq -r '.transaction // empty | if type == "array" then .[0] else tostring end' \
+        <<< "${STATUS_JSON}"
+}
+
+# Reads the rpm-ostree state; dies if rpm-ostree is busy (unless "no-busy-check")
+load_state() {
+    local kargs tx
+    STATUS_JSON="$(rpm-ostree status --json)" || die "'rpm-ostree status' failed"
+    tx="$(busy_transaction)"
+    if [[ -n "${tx}" && "${1:-}" != no-busy-check ]]; then
+        die "rpm-ostree is busy (${tx}), e.g. an automatic update is running." \
+            "Try again when 'rpm-ostree status' shows no transaction."
+    fi
+    kargs="$(rpm-ostree kargs --deploy-index=0)" \
+        || die "'rpm-ostree kargs --deploy-index=0' failed"
+    read -ra PENDING <<< "${kargs}"
+    mapfile -t TRACKED < <(jq -r '.deployments[0]["initramfs-etc"][]?' <<< "${STATUS_JSON}")
+    read -ra BOOTED < "${CMDLINE}" || true
+}
+
+run_ostree() {
+    say "> rpm-ostree $*"
+    if ! rpm-ostree "$@"; then
+        load_state   # dies with a clear message if rpm-ostree became busy
+        die "'rpm-ostree $1' failed (see above)"
+    fi
+}
+
+# --- Kernel arguments --------------------------------------------------------
+
+# Prints "connector<TAB>file" for each drm.edid_firmware entry in the given
+# kernel arguments; connector is empty for an entry that applies to all.
+edid_entries() {
+    local arg entry
+    local -a entries
+    for arg in "$@"; do
+        [[ "${arg}" == drm.edid_firmware=* ]] || continue
+        IFS=, read -ra entries <<< "${arg#*=}"
+        for entry in "${entries[@]}"; do
+            if [[ "${entry}" == *:* ]]; then
+                printf '%s\t%s\n' "${entry%%:*}" "${entry#*:}"
+            else
+                printf '\t%s\n' "${entry}"
+            fi
+        done
+    done
+}
+
+# Connectors with an override in the given kernel arguments
+override_connectors() {
+    edid_entries "$@" | cut -f1 | grep -v '^$' || true
+}
+
+# EDID files in /etc/firmware/edid/ the override uses: referenced by the next
+# or the running boot, or tracked in the initramfs, plus our own file.
+override_files() {
+    local file
+    {
+        printf '%s\n' "${EDID_FILE}"
+        printf '%s\n' "${TRACKED[@]}"
+        edid_entries "${PENDING[@]}" "${BOOTED[@]}" | cut -f2 | sed "s|^|${FW_DIR}/|"
+    } | while read -r file; do
+        if [[ "${file}" == "${EDID_DIR}"/* && "${file}" != *..* ]]; then
+            printf '%s\n' "${file}"
+        fi
+    done | sort -u
+}
+
+# --- EDID --------------------------------------------------------------------
+
+# One decimal byte per line, defaulting to the base block.
+edid_bytes() { od -An -v -tu1 -w1 -N"${2:-128}" "$1" | tr -d ' '; }
+
+# Follow DRM firmware validation, including the CTA checksum exception.
+edid_valid() {
+    local file=$1 size extensions off i sum
+    local -a b
+    [[ -f "${file}" ]] || return 1
+    size="$(wc -c < "${file}")"
+    (( size >= 128 && size <= 256 * 128 && size % 128 == 0 )) || return 1
+    [[ "$(od -An -tx1 -N8 "${file}" | tr -d ' \n')" == 00ffffffffffff00 ]] || return 1
+    mapfile -t b < <(edid_bytes "${file}" "${size}")
+    (( ${#b[@]} == size && b[18] == 1 )) || return 1
+    extensions=${b[126]}
+    # HDMI Forum EDID Extension Override Data Block (HF-EEODB) in the
+    # first CTA extension can supersede the base block's extension count.
+    if (( extensions && size >= 256 && b[128] == 2 && b[129] >= 3 &&
+          b[130] >= 7 && b[130] <= 127 && b[132] >= 0xe2 &&
+          b[133] == 0x78 && b[134] != 0 )); then
+        extensions=${b[134]}
+    fi
+    (( size == (extensions + 1) * 128 )) || return 1
+    for (( off = 0; off < size; off += 128 )); do
+        sum=0
+        for (( i = off; i < off + 128; i++ )); do
+            sum=$(( sum + b[i] ))
+        done
+        (( sum % 256 == 0 || (off > 0 && b[off] == 2) )) || return 1
+    done
+    return 0
+}
+
+# Monitor name from the EDID's display name descriptor, else the maker's ID
+edid_name() {
+    local file=$1 off i name="" ch mfr="" v
+    local -a b
+    mapfile -t b < <(edid_bytes "${file}")
+    (( ${#b[@]} == 128 )) || { echo "?"; return 0; }
+    for off in 54 72 90 108; do
+        if (( b[off] == 0 && b[off + 1] == 0 && b[off + 3] == 0xFC )); then
+            for (( i = off + 5; i < off + 18; i++ )); do
+                if (( b[i] == 0x0A || b[i] == 0 )); then break; fi
+                if (( b[i] >= 32 && b[i] < 127 )); then
+                    printf -v ch "\\$(printf '%03o' "${b[i]}")"
+                    name+="${ch}"
+                fi
+            done
+            name="${name%"${name##*[! ]}"}"
+            if [[ -n "${name}" ]]; then
+                echo "${name}"
+                return 0
+            fi
+        fi
+    done
+    v=$(( b[8] << 8 | b[9] ))
+    for i in 10 5 0; do
+        printf -v ch "\\$(printf '%03o' $(( 64 + (v >> i & 31) )))"
+        mfr+="${ch}"
+    done
+    echo "${mfr} monitor (no name in EDID)"
+}
+
+# --- Connectors --------------------------------------------------------------
+
+# sysfs directories of all connectors except Writeback
+connector_dirs() {
+    local dir
+    for dir in "${DRM}"/card*-*; do
+        [[ -e "${dir}/status" ]] || continue
+        [[ "${dir##*/}" == card*-Writeback-* ]] && continue
+        printf '%s\n' "${dir}"
+    done
+}
+
+conn_name() { local base=${1##*/}; echo "${base#card*-}"; }
+
+# Copies the connector's EDID to the work dir and prints the copy's path
+read_edid() {
+    local out="${WORK}/${1##*/}.edid"
+    cat "$1/edid" > "${out}" 2>/dev/null || : > "${out}"
+    echo "${out}"
+}
+
+sysfs_value() { cat "$1" 2>/dev/null || echo "?"; }
+
+# Warns if a connector name exists on several GPUs (the kernel arguments
+# only use the name, so they apply to all of them)
+warn_multi_card() {
+    local -a dirs
+    mapfile -t dirs < <(connector_dirs | grep -E "/card[0-9]+-$1\$")
+    if (( ${#dirs[@]} > 1 )); then
+        warn "$1 exists on several GPUs (${dirs[*]##*/}); the override applies to all of them."
+    fi
+}
+
+# Sets CONN and CONN_EDID from the active monitor
+pick_auto() {
+    local dir name edid s k moved
+    local -a candidates=() kept=() skipped=() forced
+    mapfile -t forced < <(override_connectors "${BOOTED[@]}")
+
+    while read -r dir; do
+        [[ "$(sysfs_value "${dir}/status")" == connected ]] || continue
+        [[ "$(sysfs_value "${dir}/enabled")" == enabled ]] || continue
+        edid_valid "$(read_edid "${dir}")" || continue
+        candidates+=("${dir}")
+    done < <(connector_dirs)
+
+    # A connector with an active override may report "connected" only because
+    # of video=<connector>:e. Skip it unless it's the only one.
+    for dir in "${candidates[@]}"; do
+        if contains "$(conn_name "${dir}")" "${forced[@]}"; then
+            skipped+=("${dir}")
+        else
+            kept+=("${dir}")
+        fi
+    done
+    if (( ${#kept[@]} == 0 )); then
+        kept=("${skipped[@]}")
+        skipped=()
+    fi
+    for s in "${skipped[@]}"; do
+        moved=""
+        for k in "${kept[@]}"; do
+            if cmp -s "${WORK}/${s##*/}.edid" "${WORK}/${k##*/}.edid"; then
+                moved="${k}"
+                break
+            fi
+        done
+        if [[ -n "${moved}" ]]; then
+            say "The monitor seems to have moved from $(conn_name "${s}") to $(conn_name "${moved}")" \
+                "(same EDID); $(conn_name "${s}") may report connected because of the override."
+        else
+            # A different monitor than the new one: it may really be connected
+            kept+=("${s}")
+        fi
+    done
+
+    if (( ${#kept[@]} == 0 )); then
+        die "No active monitor found. Run this with the monitor on."
+    fi
+    if (( ${#kept[@]} > 1 )); then
+        {
+            echo "Error: several active monitors found:"
+            for k in "${kept[@]}"; do
+                name="$(conn_name "${k}")"
+                edid="${WORK}/${k##*/}.edid"
+                printf '  %-10s %s%s\n' "${name}" "$(edid_name "${edid}")" \
+                    "$(contains "${name}" "${forced[@]}" && echo " (override configured)")"
+            done
+            echo "Pass the connector, e.g.: sudo ${APP} apply $(conn_name "${kept[0]}")"
+        } >&2
+        exit 1
+    fi
+    CONN="$(conn_name "${kept[0]}")"
+    CONN_EDID="${WORK}/${kept[0]##*/}.edid"
+}
+
+# Sets CONN and CONN_EDID from a connector given on the command line
+pick_given() {
+    local name=${1#card*-} dir edid
+    local -a dirs valid=()
+    [[ "${name}" =~ ^[A-Za-z0-9-]+$ ]] || die "invalid connector name '$1'"
+    mapfile -t dirs < <(connector_dirs | grep -E "/card[0-9]+-${name}\$" || true)
+    if (( ${#dirs[@]} == 0 )); then
+        die "connector ${name} not found. Connectors:" \
+            "$(connector_dirs | while read -r dir; do conn_name "${dir}"; done | xargs)"
+    fi
+    for dir in "${dirs[@]}"; do
+        edid="$(read_edid "${dir}")"
+        if edid_valid "${edid}"; then
+            valid+=("${edid}")
+        fi
+    done
+    (( ${#valid[@]} > 0 )) \
+        || die "${name} has no valid EDID. Connect the monitor to ${name} and turn it on."
+    if (( ${#valid[@]} > 1 )) && ! cmp -s "${valid[0]}" "${valid[1]}"; then
+        die "${name} exists on several GPUs with different monitors; can't tell which one is meant."
+    fi
+    CONN="${name}"
+    CONN_EDID="${valid[0]}"
+}
+
+# --- Commands ----------------------------------------------------------------
+
+cmd_status() {
+    local dir name edid size mon mark tx conn file path issues t a
+    local -a entries forced files
+    local -a original_connectors
+    load_state no-busy-check
+    mapfile -t original_connectors < <(override_connectors "${PENDING[@]}")
+    mapfile -t forced < <(override_connectors "${BOOTED[@]}")
+
+    echo "Connectors:"
+    while read -r dir; do
+        name="$(conn_name "${dir}")"
+        edid="$(read_edid "${dir}")"
+        size="$(wc -c < "${edid}")"
+        if edid_valid "${edid}"; then
+            mon="$(edid_name "${edid}")"
+        elif (( size > 0 )); then
+            mon="(invalid EDID)"
+        else
+            mon="-"
+        fi
+        if (( size > 0 )); then size="${size} B"; else size="-"; fi
+        mark=""
+        if contains "${name}" "${forced[@]}"; then mark="  [override configured]"; fi
+        printf '  %-10s %-13s %-9s %-7s %s%s\n' "${name}" \
+            "$(sysfs_value "${dir}/status")" "$(sysfs_value "${dir}/enabled")" \
+            "${size}" "${mon}" "${mark}"
+    done < <(connector_dirs)
+    echo
+
+    echo "Override for the next boot (deployment 0):"
+    mapfile -t entries < <(edid_entries "${PENDING[@]}")
+    mapfile -t files < <(edid_entries "${PENDING[@]}" | cut -f2 | sed "s|^|${FW_DIR}/|")
+    issues=()
+    if [[ -e "${SYNC_PENDING}" ]]; then
+        issues+=("EDID sync to the initramfs is pending")
+    fi
+    if (( ${#entries[@]} == 0 )); then
+        echo "  none"
+    fi
+    for t in "${entries[@]}"; do
+        conn="${t%%$'\t'*}"
+        file="${t#*$'\t'}"
+        path="${FW_DIR}/${file}"
+        echo "  Connector:     ${conn:-(all connectors)}"
+        if edid_valid "${path}"; then
+            echo "  EDID file:     ${path} ($(wc -c < "${path}") B, $(edid_name "${path}"))"
+        elif [[ -e "${path}" ]]; then
+            echo "  EDID file:     ${path} (not a valid EDID)"
+            issues+=("${path} is not a valid EDID")
+        else
+            echo "  EDID file:     ${path} (missing)"
+            issues+=("${path} is missing")
+        fi
+        if contains "${path}" "${TRACKED[@]}"; then
+            echo "  initramfs-etc: tracked"
+        else
+            echo "  initramfs-etc: not tracked"
+            issues+=("${path} is not tracked in the initramfs")
+        fi
+        contains "${FW_KARG}" "${PENDING[@]}" || issues+=("${FW_KARG} is not set")
+        if [[ -n "${conn}" ]] && ! contains "video=${conn}:e" "${PENDING[@]}"; then
+            issues+=("video=${conn}:e is not set")
+        fi
+        if [[ "${path}" != "${EDID_FILE}" ]]; then
+            echo "  Note:          not set up by ${APP}; 'apply' replaces it with ${EDID_NAME}"
+        fi
+    done
+    a=""
+    for t in "${PENDING[@]}"; do
+        if is_override_karg "${t}" "${original_connectors[@]}" || [[ "${t}" == firmware_class.path=* ]]; then
+            a+="${a:+ }${t}"
+        fi
+    done
+    if [[ -n "${a}" ]]; then echo "  Kernel args:   ${a}"; fi
+    for t in "${TRACKED[@]}"; do
+        if [[ "${t}" == "${EDID_DIR}"/* ]] && ! contains "${t}" "${files[@]}"; then
+            issues+=("${t} is tracked in the initramfs but not used")
+        fi
+    done
+    for t in "${issues[@]}"; do
+        echo "  Problem:       ${t}"
+    done
+    (( ${#issues[@]} == 0 )) || echo "  Run 'sudo ${APP} apply' to fix, or 'remove' to undo."
+    echo
+
+    a="$(printf '%s\n' "${BOOTED[@]}" | grep '^drm\.edid_firmware=' | xargs || true)"
+    if [[ -n "${a}" ]]; then
+        echo "Running boot:    configured (${a})"
+    else
+        echo "Running boot:    not configured"
+    fi
+    tx="$(busy_transaction)"
+    if [[ -n "${tx}" ]]; then echo "rpm-ostree:      busy (${tx})"; fi
+}
+
+cmd_apply() {
+    local a t f changed=0 deployed=0
+    local -a forced desired stale=() missing=() track=() untrack=() args
+    local -a original_connectors
+    load_state
+    mapfile -t original_connectors < <(override_connectors "${PENDING[@]}")
+    mapfile -t forced < <(override_connectors "${BOOTED[@]}")
+
+    if (( $# > 0 )); then
+        pick_given "$1"
+    else
+        pick_auto
+    fi
+    say "Using ${CONN}: $(edid_name "${CONN_EDID}")"
+    if contains "${CONN}" "${forced[@]}"; then
+        say "Note: ${CONN} has an override configured in this boot. Its EDID may be the" \
+            "stored copy instead of a fresh reading from the monitor."
+    fi
+    warn_multi_card "${CONN}"
+
+    for a in "${PENDING[@]}"; do
+        if [[ "${a}" == firmware_class.path=* && "${a}" != "${FW_KARG}" ]]; then
+            die "kernel argument ${a} is set; the override needs ${FW_KARG}." \
+                "Remove it first: sudo rpm-ostree kargs --delete=${a}"
+        fi
+    done
+
+    # 1. EDID file
+    if [[ -f "${EDID_FILE}" ]] && cmp -s "${CONN_EDID}" "${EDID_FILE}"; then
+        say "EDID file ${EDID_FILE} is up to date."
+    else
+        # Mark before writing so even an interrupted apply will retry the sync.
+        mkdir -p "${EDID_DIR}"
+        touch "${SYNC_PENDING}"
+        install -m 0644 "${CONN_EDID}" "${EDID_FILE}"
+        say "Saved the EDID to ${EDID_FILE}."
+        changed=1
+    fi
+
+    # 2. initramfs: track our file, untrack other EDID files
+    contains "${EDID_FILE}" "${TRACKED[@]}" || track+=("--track=${EDID_FILE}")
+    for t in "${TRACKED[@]}"; do
+        if [[ "${t}" == "${EDID_DIR}"/* && "${t}" != "${EDID_FILE}" ]]; then
+            untrack+=("--untrack=${t}")
+        fi
+    done
+    if (( ${#track[@]} + ${#untrack[@]} > 0 )); then
+        run_ostree initramfs-etc "${track[@]}" "${untrack[@]}"
+        deployed=1
+    elif [[ -e "${SYNC_PENDING}" ]]; then
+        run_ostree initramfs-etc --force-sync
+        deployed=1
+    fi
+    rm -f -- "${SYNC_PENDING}"
+
+    # 3. Kernel arguments. Old ones are deleted in a separate step first:
+    #    --append-if-missing only checks the key, so it would keep an old
+    #    drm.edid_firmware= for another connector.
+    desired=("${FW_KARG}" "drm.edid_firmware=${CONN}:edid/${EDID_NAME}" "video=${CONN}:e")
+    for a in "${PENDING[@]}"; do
+        if is_override_karg "${a}" "${original_connectors[@]}" && ! contains "${a}" "${desired[@]}"; then
+            stale+=("${a}")
+        fi
+    done
+    for a in "${desired[@]}"; do
+        contains "${a}" "${PENDING[@]}" || missing+=("${a}")
+    done
+    if (( ${#stale[@]} > 0 )); then
+        run_ostree kargs "${stale[@]/#/--delete-if-present=}"
+        deployed=1
+    fi
+    if (( ${#missing[@]} > 0 )); then
+        args=()
+        for a in "${missing[@]}"; do
+            # video= may legitimately appear several times (e.g. video=efifb:…),
+            # so append it plainly; it's only added when this exact one is missing.
+            if [[ "${a}" == video=* ]]; then
+                args+=("--append=${a}")
+            else
+                args+=("--append-if-missing=${a}")
+            fi
+        done
+        run_ostree kargs "${args[@]}"
+        deployed=1
+    fi
+
+    # 4. Old EDID files (untracked and unreferenced by now)
+    while read -r f; do
+        if [[ "${f}" != "${EDID_FILE}" && -e "${f}" ]]; then
+            rm -f -- "${f}"
+            say "Removed the old EDID file ${f}."
+            changed=1
+        fi
+    done < <(override_files)
+
+    # 5. Check the result
+    load_state no-busy-check
+    for a in "${desired[@]}"; do
+        contains "${a}" "${PENDING[@]}" || die "kernel argument ${a} is missing after the update."
+    done
+    for a in "${PENDING[@]}"; do
+        if is_override_karg "${a}" "${original_connectors[@]}" && ! contains "${a}" "${desired[@]}"; then
+            die "old kernel argument ${a} is still set after the update."
+        fi
+    done
+    contains "${EDID_FILE}" "${TRACKED[@]}" || die "${EDID_FILE} is not tracked after the update."
+
+    say "Override: ${desired[*]}"
+    if (( changed || deployed )); then
+        say "Configured for the next boot."
+    elif contains "drm.edid_firmware=${CONN}:edid/${EDID_NAME}" "${BOOTED[@]}"; then
+        say "Already set up for ${CONN}; nothing changed. Configured in the running boot."
+    else
+        say "Already set up for ${CONN}; nothing changed. Configured for the next boot."
+    fi
+}
+
+cmd_remove() {
+    local a t f
+    local -a kargs=() untrack=() files
+    local -a original_connectors
+    load_state
+    mapfile -t original_connectors < <(override_connectors "${PENDING[@]}")
+
+    for a in "${PENDING[@]}"; do
+        if is_override_karg "${a}" "${original_connectors[@]}"; then kargs+=("${a}"); fi
+    done
+    for t in "${TRACKED[@]}"; do
+        if [[ "${t}" == "${EDID_DIR}"/* ]]; then untrack+=("--untrack=${t}"); fi
+    done
+    files=()
+    if [[ -e "${SYNC_PENDING}" ]]; then files+=("${SYNC_PENDING}"); fi
+    while read -r f; do
+        if [[ -e "${f}" ]]; then files+=("${f}"); fi
+    done < <(override_files)
+    # firmware_class.path stays if /etc/firmware holds anything besides the EDID dir
+    if (( ${#kargs[@]} + ${#untrack[@]} + ${#files[@]} > 0 )) &&
+        contains "${FW_KARG}" "${PENDING[@]}"; then
+        if [[ -n "$(find "${FW_DIR}" -mindepth 1 -maxdepth 1 ! -path "${EDID_DIR}" 2>/dev/null)" ]]; then
+            say "Keeping ${FW_KARG}: ${FW_DIR} contains other files."
+        else
+            kargs+=("${FW_KARG}")
+        fi
+    fi
+
+    if (( ${#kargs[@]} + ${#untrack[@]} + ${#files[@]} == 0 )); then
+        say "No EDID override set up; nothing to remove."
+        if [[ -n "$(edid_entries "${BOOTED[@]}")" ]]; then
+            say "It is still configured in the running boot until the next reboot."
+        fi
+        return 0
+    fi
+
+    if (( ${#untrack[@]} > 0 )); then
+        run_ostree initramfs-etc "${untrack[@]}"
+    fi
+    if (( ${#kargs[@]} > 0 )); then
+        run_ostree kargs "${kargs[@]/#/--delete-if-present=}"
+    fi
+    for f in "${files[@]}"; do
+        rm -f -- "${f}"
+        say "Removed ${f}."
+    done
+    rmdir --ignore-fail-on-non-empty "${EDID_DIR}" "${FW_DIR}" 2>/dev/null || true
+
+    load_state no-busy-check
+    for a in "${PENDING[@]}"; do
+        if is_override_karg "${a}" "${original_connectors[@]}"; then
+            die "kernel argument ${a} is still set after the update."
+        fi
+    done
+    for t in "${TRACKED[@]}"; do
+        [[ "${t}" != "${EDID_DIR}"/* ]] || die "${t} is still tracked after the update."
+    done
+    say "Removed after next reboot."
+}
+
+case "${1:-}" in
+    status) require_root "$@"; cmd_status ;;
+    apply)
+        require_root "$@"
+        (( $# <= 2 )) || { usage >&2; exit 2; }
+        shift
+        cmd_apply "$@"
+        ;;
+    remove) require_root "$@"; cmd_remove ;;
+    -h|--help|help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac
