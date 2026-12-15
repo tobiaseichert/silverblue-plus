@@ -18,7 +18,7 @@ as Silverblue plus a dock, no Steam Gaming Mode.
 | Apps | 1Password desktop app + `op` CLI (works with the preinstalled Firefox RPM and Chrome), Google Chrome, GNOME Tweaks, Zed (installed on first login) |
 | Shell & CLI | `zsh`, `vim`, `btop`, `duf`, `fastfetch`, `glow`, `gum`, `lsb_release`; archives: `lzip`, 7-Zip, `unrar`; `fuse-libs` for AppImages; [`mise`](https://mise.jdx.dev) for per-user dev tools (`mise use -g go helm kind kubectl`) |
 | Tools | `distrobox`, `libva-utils`, `vulkan-tools`, `ddcutil` (monitor control via DDC/CI), `nvtop` (GPU monitor), `compsize` (Btrfs on-disk size), Btrfs Assistant |
-| Flatpaks | Flathub only; on first boot: Bazaar, Resources, Pika Backup, Warehouse |
+| Flatpaks | Flathub only; on first boot: Bazaar, Resources, Pika Backup, Flatseal |
 | Defaults | automatic OS updates with a notification (never auto-reboots), `ntsync` loaded, monthly Btrfs scrub, Fractal Adjust udev rule (WebHID), GDM uses your display settings, signature policy for this image |
 | Replaced | `ffmpeg-free` → full `ffmpeg`; `mesa-va-drivers` → `mesa-va-drivers-freeworld` (when RPM Fusion's build matches Fedora's Mesa); GNOME System Monitor → Resources (Flathub); Fedora's Flatpak remotes and apps → Flathub (on first boot) |
 
@@ -103,8 +103,8 @@ LibreOffice, …) on the system as Flatpaks from Fedora's remote.
 2. moves every Fedora-remote app to Flathub (app data is kept),
 3. removes the Fedora runtime and the `fedora` / `fedora-testing` remotes,
 4. installs Bazaar (app store, alongside GNOME Software), Resources
-   (system monitor with GPU stats), Pika Backup and Warehouse
-   from Flathub,
+   (system monitor with GPU stats), Pika Backup and Flatseal
+   (Flatpak permissions) from Flathub,
 5. writes `/var/lib/silverblue-plus/flathub-migrate.done` and never runs again.
 
 If single apps fail to install, the others still go ahead; the run is retried

@@ -26,7 +26,7 @@ DEFAULT_APPS=(
     io.github.kolunmi.Bazaar          # Flatpak app store (alongside GNOME Software)
     net.nokyan.Resources              # System monitor incl. GPU
     org.gnome.World.PikaBackup        # Backups (Borg) to external drive/NAS
-    io.github.flattool.Warehouse      # Manage Flatpaks, data and leftovers
+    com.github.tchx84.Flatseal        # Review and change Flatpak permissions
 )
 [[ -e "${STAMP}" ]] && exit 0
 
