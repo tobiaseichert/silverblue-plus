@@ -166,6 +166,12 @@ jobs:
             --output "containers-storage:${IMAGE}:chunked"
           sudo podman rmi "${IMAGE}:build"
 
+      # Stay on cosign-installer@v3, which installs cosign v2: rpm-ostree and
+      # bootc verify signatures through containers/image, which only reads
+      # the tag-based signatures cosign v2 writes (sha256-<digest>.sig).
+      # cosign v3 (cosign-installer@v4) stores Sigstore bundles as OCI
+      # referrers instead, which clients can't verify yet, so updates over
+      # ostree-image-signed would fail. The check after signing guards this.
       - name: Install cosign
         if: github.event_name != 'pull_request' && steps.changes.outputs.skip != 'true'
         uses: sigstore/cosign-installer@v3
@@ -214,6 +220,16 @@ jobs:
           echo "${GHCR_TOKEN}" | \
             cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
           cosign sign --yes --key env://COSIGN_PRIVATE_KEY "${IMAGE}@${DIGEST}"
+
+          # rpm-ostree only verifies tag-based signatures (see Install cosign).
+          # If the .sig tag is missing, fail now, so 45 and latest keep
+          # pointing at the last image clients can verify.
+          SIG_TAG="${DIGEST/:/-}.sig"
+          if ! skopeo inspect --raw --creds "${{ github.actor }}:${GHCR_TOKEN}" \
+              "docker://${IMAGE}:${SIG_TAG}" >/dev/null; then
+            echo "::error::No ${SIG_TAG} tag: the signature isn't in the format rpm-ostree verifies"
+            exit 1
+          fi
 
           for tag in "${FEDORA_VERSION}" latest; do
             push_tag "${tag}"
