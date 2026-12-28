@@ -114,6 +114,36 @@ an app whose Flathub install fails afterwards is retried on the next run. If an
 app is not on Flathub (or can't be installed from there), the Fedora build and
 remote are kept. Check progress with `journalctl -u flathub-migrate`.
 
+### Start Steam silently at login
+
+In **GNOME Tweaks → Startup Applications**, click **+**, select **Steam (silent)**
+and click **Add**. Leave Steam's **Run Steam when my computer starts** off
+to avoid launching it twice. Remove **Steam (silent)** in Tweaks to undo.
+
+The option is off by default. You can also launch **Steam (silent)** from
+the app grid to start Steam in the background once. The regular **Steam**
+launcher still opens the main window.
+
+### Steam temporary files
+
+Steam can leave its Chromium socket behind even when you quit normally.
+The socket name (`/tmp/steam_chrome_shmem_uid…_spid…`) includes Steam's
+process ID, so stale sockets can pile up in the desktop's `/tmp` across
+repeated launches.
+
+To keep those sockets out of the shared directory, `/usr/bin/steam` launches
+Steam in a systemd user service with `PrivateTmp=yes`. Steam and its games
+share a private `/tmp` and `/var/tmp`. Systemd removes the private files when
+the service exits, even if Steam crashes.
+
+The launcher keeps the desktop's Xwayland sockets in `/tmp/.X11-unix`
+accessible so Steam and games that use X11 can still display their windows
+on Wayland.
+
+If a game needs to exchange files with another app through the desktop's
+`/tmp`, quit Steam completely and run `/usr/lib/steam/bin_steam.sh` to launch
+without isolation.
+
 ### 1Password
 
 Installed from 1Password's official repo, so every image carries the current

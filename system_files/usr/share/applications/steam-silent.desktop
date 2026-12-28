@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Steam (silent)
+Comment=Start Steam in the background without opening the main window
+Exec=/usr/bin/steam -silent
+Icon=steam
+Terminal=false
+Categories=Game;
+PrefersNonDefaultGPU=true

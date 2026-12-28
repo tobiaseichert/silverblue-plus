@@ -1,0 +1,25 @@
+#!/usr/bin/bash
+# Steam hardcodes its Chromium socket names under /tmp. Give the client and
+# its games a shared private /tmp, with access to the host Xwayland sockets.
+set -euo pipefail
+
+# The user manager has the desktop environment, but launchers can override
+# GPU selection, activation tokens and game settings for a single invocation.
+environment=()
+for name in $(compgen -e); do
+    case "$name" in
+        DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_ACTIVATION_TOKEN|DESKTOP_STARTUP_ID|\
+        DRI_PRIME|__NV_*|__GL*|VK_*|MESA_*|RADV_*|AMD_*|SDL_*|MANGOHUD*|\
+        STEAM_*|PROTON_*|WINE*|DXVK_*|VKD3D_*)
+            environment+=("--setenv=$name")
+            ;;
+    esac
+done
+
+exec systemd-run --user --quiet --collect --wait --pipe --expand-environment=no \
+    --slice=app.slice --description=Steam \
+    --property=PartOf=graphical-session.target \
+    --property=ExitType=cgroup \
+    --property=PrivateTmp=yes \
+    --property=BindReadOnlyPaths=-/tmp/.X11-unix \
+    "${environment[@]}" /usr/lib/steam/bin_steam.sh "$@"
