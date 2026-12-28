@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-time migration: make Flathub the only Flatpak source.
 #  1. add/enable Flathub
-#  2. move every app that came from Fedora's remote to Flathub
-#     (app data in ~/.var/app is kept)
+#  2. uninstall unwanted Fedora apps and move every other app that came
+#     from Fedora's remote to Flathub (app data in ~/.var/app is kept)
 #  3. remove the Fedora runtime and the Fedora remotes
 #  4. install a few default apps from Flathub (only once; uninstalling
 #     them later is respected)
@@ -27,6 +27,11 @@ DEFAULT_APPS=(
     net.nokyan.Resources              # System monitor incl. GPU
     org.gnome.World.PikaBackup        # Backups (Borg) to external drive/NAS
     com.github.tchx84.Flatseal        # Review and change Flatpak permissions
+)
+
+# Apps from Fedora's remote that are uninstalled instead of moved to Flathub
+REMOVE_APPS=(
+    org.gnome.Maps
 )
 [[ -e "${STAMP}" ]] && exit 0
 
@@ -81,6 +86,14 @@ fi
 mapfile -t fedora_apps < <(fedora_refs --app)
 for app in "${fedora_apps[@]}"; do
     [[ -z "${app}" ]] && continue
+    if printf '%s\n' "${REMOVE_APPS[@]}" | grep -qxF "${app}"; then
+        echo "Uninstalling ${app}"
+        if ! "${FP[@]}" uninstall "${app}"; then
+            failed+=("${app}")
+            keep_fedora=1
+        fi
+        continue
+    fi
     if ! info="$(flatpak remote-info --system flathub "app/${app}/x86_64/stable" 2>/dev/null)"; then
         online || retry_later
         echo "${app} is not on Flathub, keeping the Fedora build"

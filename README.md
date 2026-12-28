@@ -21,6 +21,7 @@ as Silverblue plus a dock, no Steam Gaming Mode.
 | Flatpaks | Flathub only; on first boot: Bazaar, Resources, Pika Backup, Flatseal |
 | Defaults | automatic OS updates with a notification (never auto-reboots), `ntsync` loaded, monthly Btrfs scrub, Fractal Adjust udev rule (WebHID), GDM uses your display settings, signature policy for this image |
 | Replaced | `ffmpeg-free` → full `ffmpeg`; `mesa-va-drivers` → `mesa-va-drivers-freeworld` (when RPM Fusion's build matches Fedora's Mesa); GNOME System Monitor → Resources (Flathub); Fedora's Flatpak remotes and apps → Flathub (on first boot) |
+| Removed | GNOME Maps (Fedora's preinstalled Flatpak, on first boot) |
 
 RPM Fusion, 1Password's and Google's repos are only used while the image is built; none
 is left on the system. Their packages are updated with each new image.
@@ -100,7 +101,8 @@ LibreOffice, …) on the system as Flatpaks from Fedora's remote.
 `flathub-migrate.service` runs once after the first boot with network:
 
 1. adds and enables Flathub,
-2. moves every Fedora-remote app to Flathub (app data is kept),
+2. uninstalls GNOME Maps and moves every other Fedora-remote app to Flathub
+   (app data is kept),
 3. removes the Fedora runtime and the `fedora` / `fedora-testing` remotes,
 4. installs Bazaar (app store, alongside GNOME Software), Resources
    (system monitor with GPU stats), Pika Backup and Flatseal
