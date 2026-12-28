@@ -123,6 +123,13 @@ to `/usr/lib/1Password` and linked back to `/opt/1Password` at boot. The
 `onepassword` (1500), `onepassword-cli` (1600) and `onepassword-mcp` (1700)
 groups have fixed GIDs via `sysusers.d`.
 
+At logout, GNOME normally stops 1Password's helper processes but not the app
+itself, which makes it crash. A systemd drop-in for its scope
+(`app-com.onepassword.OnePassword-.scope.d`) lets the app quit first, and
+`1password-adopt-helpers@.service` moves helpers that started in GNOME's
+session manager to a scope of their own. This works however 1Password was
+started, including its own start-at-login setting.
+
 ### Google Chrome
 
 Installed from Google's official repo, so every image carries the current
